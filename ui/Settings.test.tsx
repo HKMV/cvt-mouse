@@ -1,40 +1,47 @@
-// `nsh test` 在无头引擎里打开这个 App：界面起得来、几张卡的标题都在，就算过了。
-// 曲线本身的行为在 Rust 侧（`cargo test`，8 个用例）。
-//
-// 视口按真实窗口开（`nsh.json` 的 880×760）：默认的手机视口（390 宽）会把
-// 「日志级别」这一行左侧的标题挤成 0 宽，测出来像是控件没了。
 import { expect, open, test } from "nsh/test";
+import { settingsModules } from "./testSettings";
 
-const WINDOW = { width: 880, height: 760 };
+const WINDOW = { width: 880, height: 760, locale: "zh-CN", modules: settingsModules() };
 
-test("renders the settings page", async () => {
+test("默认页显示曲线，设置与诊断可独立切换", async () => {
   const app = await open("../App.tsx", WINDOW);
-  const texts = app.texts();
-  expect(texts).toContain("CvtMouse 鼠标无级变速");
-  // 定位是「鼠标无级变速」，但只有滚轮实现了：界面上要写清楚，别让人以为指针也能变。
-  expect(texts).toContain("当前版本实现的是滚轮；指针（光标移动）的无级变速在计划里。");
-  expect(texts).toContain("变速曲线");
-  expect(texts).toContain("按应用");
-  expect(texts).toContain("统计");
-  // 日志级别可配：界面和文件各一组，四个档次。
-  expect(texts).toContain("日志级别");
-  expect(texts).toContain("界面");
-  expect(texts).toContain("文件");
-  expect(texts).toContain("调试");
+  expect(app.texts()).toContain("CvtMouse");
+  expect(app.texts()).toContain("鼠标无级变速");
+  expect(app.texts()).toContain("曲线预览");
+  expect(app.texts()).not.toContain("日志级别");
+  await app.press("id:nav-mode");
+  expect(app.texts()).toContain("变速模式");
+  await app.press("id:nav-apps");
+  expect(app.texts()).toContain("跳过列表");
+  await app.press("text:添加应用");
+  expect(app.texts()).toContain("取消");
+  await app.press("text:取消");
+  expect(app.texts()).not.toContain("取消");
+  await app.press("id:nav-logs");
+  for (const label of ["日志级别", "界面", "文件", "调试"]) expect(app.texts()).toContain(label);
+  await app.press("id:nav-about");
+  expect(app.texts()).toContain("当前支持滚轮变速，指针移动变速仍在计划中。");
+  await app.press("id:nav-curve");
+  expect(app.texts()).toContain("曲线预览");
 });
 
-test("统计条默认收起，点「展开」才出现明细", async () => {
+test("从曲线页进入统计并运行自检", async () => {
   const app = await open("../App.tsx", WINDOW);
-  // 收起时只有一行累计量：明细里的字段名不在树上。
-  expect(app.texts()).toContain("展开");
-  expect(app.texts()).not.toContain("原样放行");
-
-  await app.press("text:展开");
-
+  await app.press("text:查看统计");
   expect(app.texts()).toContain("原样放行");
   expect(app.texts()).toContain("注入失败");
-  expect(app.texts()).toContain("收起");
-  expect(app.texts()).not.toContain("展开");
+  expect(app.texts()).not.toContain("自检结果");
+  await app.press("text:运行自检");
+  expect(app.texts()).toContain("自检结果");
 });
 
-
+test("最小窗口的深色与浅色模式都能访问曲线和更新页", async () => {
+  const app = await open("../App.tsx", { width: 720, height: 560, locale: "zh-CN", modules: settingsModules(), colorScheme: "dark" });
+  expect(app.texts()).toContain("高速倍率");
+  await app.press("text:查看统计");
+  await app.press("id:nav-about");
+  await app.setColorScheme("light");
+  expect(app.texts()).toContain("运行环境");
+  await app.press("id:nav-curve");
+  expect(app.texts()).toContain("加速起点");
+});

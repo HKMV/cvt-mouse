@@ -1,5 +1,9 @@
 //! 单文件程序的更新流程。只有 src/main.rs 启用，开发宿主和测试进程不能更新自身。
 
+mod error;
+use crate::i18n::tr;
+pub(crate) use error::UpdateError;
+
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -32,7 +36,7 @@ pub(crate) enum State {
     },
     Installing,
     Failed {
-        error: String,
+        error: UpdateError,
         version: Option<String>,
     },
 }
@@ -74,8 +78,12 @@ fn newer(candidate: &str, current: &Version) -> bool {
     Version::parse(candidate).is_ok_and(|v| v.pre.is_empty() && v.build.is_empty() && v > *current)
 }
 
-fn fail(error: String, version: Option<String>) {
-    log::warn(format!("更新失败，{error}"));
+fn fail(error: UpdateError, version: Option<String>) {
+    log::warn(tr!(
+        "更新失败，{error}",
+        "更新失敗，{error}",
+        "Update failed: {error}"
+    ));
     *state() = State::Failed { error, version };
 }
 
@@ -100,19 +108,29 @@ pub(crate) fn check(automatic: bool) {
                 && let Some(old) = PREVIOUS.get()
                 && let Err(e) = std::fs::remove_file(old)
             {
-                log::warn(format!("清理更新备份失败（{e}）"));
+                log::warn(tr!(
+                    "清理更新备份失败（{e}）",
+                    "無法清除更新備份（{e}）",
+                    "Could not remove update backup ({e})"
+                ));
             }
             match release::latest() {
                 Ok(latest) => {
                     let current = Version::parse(CURRENT).expect("Cargo package version");
                     if latest > current {
-                        log::info(format!("发现新版本 v{latest}"));
+                        log::info(tr!(
+                            "发现新版本 v{latest}",
+                            "發現新版本 v{latest}",
+                            "Version {latest} is available"
+                        ));
                         *state() = State::Available {
                             version: latest.to_string(),
                         };
                     } else {
-                        log::debug(format!(
-                            "当前版本 v{CURRENT}，GitHub 正式版 v{latest}，无需更新"
+                        log::debug(tr!(
+                            "当前版本 v{CURRENT}，GitHub 正式版 v{latest}，无需更新",
+                            "目前版本 v{CURRENT}，GitHub 正式版 v{latest}，無需更新",
+                            "Current version {CURRENT}, latest release {latest}. No update needed."
                         ));
                         *state() = State::Current;
                     }
@@ -122,7 +140,7 @@ pub(crate) fn check(automatic: bool) {
         })
         .is_err()
     {
-        fail("无法启动更新检查".into(), None);
+        fail(UpdateError::StartCheck, None);
     }
 }
 
@@ -154,7 +172,7 @@ pub(crate) fn download() {
         })
         .is_err()
     {
-        fail("无法启动下载".into(), Some(retry));
+        fail(UpdateError::StartDownload, Some(retry));
     }
 }
 
@@ -163,10 +181,14 @@ pub(crate) fn cancel_on_exit() {
     *state() = State::Disabled;
 }
 
-fn apply(exe: &Path, version: &str) -> Result<(), String> {
-    let dir = exe.parent().ok_or("找不到程序目录")?;
-    let target = Version::parse(version).map_err(|_| "目标版本无效")?;
-    log::info(format!("开始下载 CvtMouse v{version}"));
+fn apply(exe: &Path, version: &str) -> Result<(), UpdateError> {
+    let dir = exe.parent().ok_or(UpdateError::Folder)?;
+    let target = Version::parse(version).map_err(|_| UpdateError::Target)?;
+    log::info(tr!(
+        "开始下载 CvtMouse v{version}",
+        "開始下載 CvtMouse v{version}",
+        "Downloading CvtMouse v{version}"
+    ));
     let staged = release::download(&target, dir, |bytes, length| {
         if let State::Downloading {
             received, total, ..
@@ -200,19 +222,18 @@ fn replace(
     staged: &Path,
     old: &Path,
     launch: impl FnOnce() -> std::io::Result<()>,
-) -> Result<(), String> {
-    move_new(exe, old).map_err(|_| "无法备份当前程序，请检查目录权限或文件占用")?;
+) -> Result<(), UpdateError> {
+    move_new(exe, old).map_err(|_| UpdateError::Backup)?;
     let restore =
-        || move_new(old, exe).map_err(|_| format!("恢复失败，原程序保留在 {}", old.display()));
+        || move_new(old, exe).map_err(|_| UpdateError::Restore(old.display().to_string()));
     if let Err(e) = move_new(staged, exe) {
         restore()?;
-        return Err(format!("替换失败，已恢复旧版（{e}）"));
+        return Err(UpdateError::Move(e.to_string()));
     }
     if let Err(e) = launch() {
-        move_new(exe, staged)
-            .map_err(|_| format!("新版本无法启动，原程序保留在 {}", old.display()))?;
+        move_new(exe, staged).map_err(|_| UpdateError::LaunchBackup(old.display().to_string()))?;
         restore()?;
-        return Err(format!("启动失败，已恢复旧版（{e}）"));
+        return Err(UpdateError::Launch(e.to_string()));
     }
     Ok(())
 }

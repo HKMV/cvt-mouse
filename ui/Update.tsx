@@ -1,17 +1,20 @@
 //! 复用设置页的 250ms 快照。只有发现新版或用户确认下载后才在顶部占用空间。
 
+import { t } from "./i18n";
 import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Button, Progress } from "nsh/base";
 import { checkUpdate, downloadUpdate } from "./lib/api";
 import type { UpdateState } from "./lib/api";
+import { BUTTON as SECONDARY, Icon, LABEL, PRIMARY, SUBTLE } from "./components/ui";
 
 const current = signal<UpdateState>({ phase: "disabled" });
 const deferred = signal(false);
-const SECONDARY = "h-7 flex-row items-center justify-center rounded-full border border-border px-3 hover:bg-accent";
-const PRIMARY = "h-8 flex-row items-center justify-center rounded-full bg-primary px-4";
-const LABEL = "text-xs text-foreground";
-const SUBTLE = "text-xs text-muted-foreground";
+
+export function updateAvailable(): boolean {
+  const state = current();
+  return state.phase === "available" || (state.phase === "failed" && !!state.version);
+}
 
 export function syncUpdate(next: UpdateState): void {
   const previous = current();
@@ -35,31 +38,32 @@ function notice(state: UpdateState): JSX.Element {
       <View class="flex-col gap-2 border-b border-border bg-card px-4 py-3">
         <View class="flex-row items-center justify-between">
           <Text class="text-sm font-medium text-foreground">
-            {!received ? "正在连接下载服务器…" : received === total ? "正在校验更新包…" : `正在下载 v${state.version}`}
+            {!received ? t("update.connect") : received === total ? t("update.verify") : t("update.downloading", { version: state.version ?? "" })}
           </Text>
-          <Text class={SUBTLE}>{total ? `${percent}% · ${size(received)} / ${size(total)}` : received ? `已下载 ${size(received)}` : ""}</Text>
+          <Text class={SUBTLE}>{total ? `${percent}% · ${size(received)} / ${size(total)}` : received ? t("update.bytes", { size: size(received) }) : ""}</Text>
         </View>
-        {total ? <Progress value={percent} accessibilityLabel="更新下载进度" trackClass="h-1.5 rounded-full bg-muted" indicatorClass="h-1.5 rounded-full bg-primary" /> : null}
+        {total ? <Progress value={percent} accessibilityLabel={t("update.progress")} trackClass="h-1.5 rounded-full bg-muted" indicatorClass="h-1.5 rounded-full bg-primary" /> : null}
       </View>
     );
   }
   if (state.phase === "installing") {
-    return <View class="bg-card px-4 py-3"><Text class={LABEL}>正在安装并重启 CvtMouse…</Text></View>;
+    return <View class="bg-card px-4 py-3"><Text class={LABEL}>{t("update.install")}</Text></View>;
   }
   if (deferred() || !(state.phase === "available" || (state.phase === "failed" && state.version))) return null;
   return (
     <View class="flex-row items-center gap-3 border-b border-border bg-card px-4 py-3">
       <View class="flex-1 flex-col gap-1">
         <Text class="text-sm font-semibold text-foreground">
-          {state.phase === "failed" ? `更新 v${state.version} 失败` : `发现新版本 v${state.version}`}
+          {state.phase === "failed" ? t("update.failed", { version: state.version ?? "" }) : t("update.found", { version: state.version ?? "" })}
         </Text>
         <Text class={state.phase === "failed" ? "text-xs text-destructive" : SUBTLE}>
-          {state.phase === "failed" ? state.error : "下载完成后将自动安装并重启，保留当前设置。"}
+          {state.phase === "failed" ? state.error : t("update.hint")}
         </Text>
       </View>
-      <Button class={SECONDARY} onPress={() => deferred.set(true)}><Text class={LABEL}>稍后</Text></Button>
+      <Button class={SECONDARY} onPress={() => deferred.set(true)}><Text class={LABEL}>{t("update.later")}</Text></Button>
       <Button class={PRIMARY} onPress={downloadUpdate}>
-        <Text class="text-xs font-medium text-primary-foreground">{state.phase === "failed" ? "重试下载" : "下载更新"}</Text>
+        <Icon name="download" inverse small />
+        <Text class="text-xs font-medium text-primary-foreground">{state.phase === "failed" ? t("update.retry") : t("update.download")}</Text>
       </Button>
     </View>
   );
@@ -71,17 +75,17 @@ export function UpdateNotice(): JSX.Element {
 
 function status(state: UpdateState): JSX.Element {
   if (state.phase === "disabled") return null;
-  if (state.phase === "checking") return <Text class={SUBTLE}>正在检查更新…</Text>;
-  if (state.phase === "downloading" || state.phase === "installing") return <Text class={SUBTLE}>正在更新…</Text>;
+  if (state.phase === "checking") return <Text class={SUBTLE}>{t("update.checking")}</Text>;
+  if (state.phase === "downloading" || state.phase === "installing") return <Text class={SUBTLE}>{t("update.busy")}</Text>;
   const available = state.phase === "available" || (state.phase === "failed" && state.version);
   return (
-    <View class="flex-1 flex-row items-center gap-2">
-      <Text class={SUBTLE}>{available ? `可更新至 v${state.version}` : state.phase === "failed" ? "检查更新失败" : "已是最新版本"}</Text>
+    <View class="flex-1 flex-row items-center justify-between gap-2">
+      <Text class={SUBTLE}>{available ? t("update.available", { version: state.version ?? "" }) : state.phase === "failed" ? t("update.checkFailed") : t("update.current")}</Text>
       <Button class={SECONDARY} onPress={() => {
         deferred.set(false);
         if (!available) checkUpdate();
       }}>
-        <Text class={LABEL}>{available ? "查看更新" : "检查更新"}</Text>
+        <Text class={LABEL}>{available ? t("update.show") : t("update.check")}</Text>
       </Button>
     </View>
   );
@@ -90,7 +94,7 @@ function status(state: UpdateState): JSX.Element {
 export function UpdateStatus(props: { version: string }): JSX.Element {
   return (
     <View class="flex-row items-center gap-3">
-      <Text class={SUBTLE}>{`版本 ${props.version}`}</Text>
+      <Text class={SUBTLE}>{t("update.version", { version: props.version })}</Text>
       {status(current())}
     </View>
   );

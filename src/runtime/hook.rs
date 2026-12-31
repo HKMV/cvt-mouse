@@ -2,6 +2,7 @@
 //!
 //! 回调里**只做判断和一次入队**，注入交给 [`super::pump`]（见模块文档的四条规矩）。
 
+use crate::i18n::tr;
 use std::ptr;
 use std::sync::atomic::Ordering;
 
@@ -32,7 +33,11 @@ pub fn spawn() {
         .spawn(run);
     if let Err(error) = spawned {
         // 线程都没起来，钩子必然装不上：和「装不上钩子」同一个严重程度。
-        log::error(format!("钩子线程起不来：{error}"));
+        log::error(tr!(
+            "钩子线程起不来：{error}",
+            "無法啟動攔截執行緒：{error}",
+            "Could not start the hook thread: {error}"
+        ));
     }
 }
 
@@ -48,17 +53,27 @@ fn run() {
         if hook.is_null() {
             INSTALLED.store(false, Ordering::SeqCst);
             // 核心功能彻底不工作：这是 error，不是「留意一下」。
-            log::error(
+            log::error(tr!(
                 "装不上全局鼠标钩子：滚轮不会变速。常见原因是安全软件拦了低级键盘/鼠标钩子。",
-            );
+                "無法安裝全域滑鼠攔截，滾輪不會變速。安全軟體可能阻擋了低階鍵盤或滑鼠攔截。",
+                "Could not install the global mouse hook. Acceleration is unavailable. Security software may be blocking low-level input hooks."
+            ));
             return;
         }
         INSTALLED.store(true, Ordering::SeqCst);
-        log::info("全局滚轮钩子已装上（WH_MOUSE_LL）");
+        log::info(tr!(
+            "全局滚轮钩子已装上（WH_MOUSE_LL）",
+            "已安裝全域滾輪攔截（WH_MOUSE_LL）",
+            "Global scroll hook installed (WH_MOUSE_LL)"
+        ));
 
         // 热键是「一键停用」的保险：系统里抢这个组合的程序不少，所以按顺序试几个。
         let candidates: [(u32, u32, &str); 3] = [
-            (MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'S' as u32, "Ctrl+Alt+S"),
+            (
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                'S' as u32,
+                "Ctrl+Alt+S",
+            ),
             (
                 MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
                 'S' as u32,
@@ -74,9 +89,17 @@ fn run() {
             }
         }
         if bound.is_empty() {
-            log::warn("热键都没注册上（Ctrl+Alt+S 等被占用），开关请用界面或托盘菜单");
+            log::warn(tr!(
+                "热键都没注册上（Ctrl+Alt+S 等被占用），开关请用界面或托盘菜单",
+                "快速鍵皆已被占用，請從介面或系統匣選單切換變速",
+                "All shortcuts are in use. Toggle acceleration in the app or tray menu."
+            ));
         } else {
-            log::info(format!("热键 {bound}：一键开关变速"));
+            log::info(tr!(
+                "热键 {bound}：一键开关变速",
+                "快速鍵 {bound}：切換變速",
+                "Shortcut to toggle acceleration: {bound}"
+            ));
         }
 
         let mut message: MSG = std::mem::zeroed();

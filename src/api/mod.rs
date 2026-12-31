@@ -9,6 +9,7 @@
 //! 界面只认这些方法，不碰 Win32。注册（`#[native_module]`）留在 crate 根的
 //! `lib.rs`，因为那是 nsh 的硬约束；实现全在这里，`lib.rs` 才能只剩几行。
 
+use crate::i18n::tr;
 use nsh_core::prelude::*;
 use serde_json::json;
 
@@ -33,15 +34,6 @@ fn fail(error: impl Into<String>) -> String {
     json!({ "ok": false, "error": error.into() }).to_string()
 }
 
-/// 权限不足时给界面的一句话；权限够时是空串。
-fn hint() -> String {
-    if win32::is_elevated() {
-        return String::new();
-    }
-    "当前不是管理员权限：提权窗口（任务管理器这类）里的滚轮保持原生，不会变速。"
-        .to_string()
-}
-
 /// 把一份配置落到系统上并生效。
 fn apply_config(mut config: Config) -> Result<(), String> {
     config.validate()?;
@@ -51,18 +43,29 @@ fn apply_config(mut config: Config) -> Result<(), String> {
                 config.original_lines = Some(win32::wheel_lines());
             }
             if !win32::set_wheel_lines(config.system_lines) {
-                return Err("改系统滚轮行数失败（SystemParametersInfo 返回 0）".to_string());
+                return Err(tr!(
+                    "改系统滚轮行数失败（SystemParametersInfo 返回 0）",
+                    "無法變更系統滾輪行數（SystemParametersInfo 傳回 0）",
+                    "Could not set the system scroll lines (SystemParametersInfo returned 0)"
+                ));
             }
-            log::info(format!(
+            log::info(tr!(
                 "兼容模式：系统每格 {} 行（原值 {:?}）",
-                config.system_lines, config.original_lines
+                "相容模式：系統每格 {} 行（原值 {:?}）",
+                "Compatibility mode: {} lines per notch (previously {:?})",
+                config.system_lines,
+                config.original_lines
             ));
         }
         Mode::Hook => {
             // 从兼容模式切回来：把系统那个值还原，否则会和钩子叠加。
             if let Some(original) = config.original_lines.take() {
                 win32::set_wheel_lines(original);
-                log::info(format!("已还原系统每格 {original} 行"));
+                log::info(tr!(
+                    "已还原系统每格 {original} 行",
+                    "已還原系統每格 {original} 行",
+                    "Restored the system setting of {original} lines per notch"
+                ));
             }
         }
     }
@@ -74,18 +77,30 @@ fn apply_config(mut config: Config) -> Result<(), String> {
 #[module]
 impl Backend {
     /// 界面启动时调一次：配置、权限、路径、系统当前的每格行数。
-    pub fn boot() -> String {
+    pub fn boot(system_locale: String) -> String {
+        crate::i18n::set_locale(&system_locale);
         log::start();
         let config = store::load_config();
+        crate::i18n::set_locale(config.language.resolve(&system_locale));
         // 门槛要在下面这几行之前落地，否则启动时的记录会按默认级别走。
         log::set_levels(config.log_level, config.log_file_level);
-        log::info(format!(
+        log::info(tr!(
             "CvtMouse {VERSION} 启动（{}）",
-            if win32::is_elevated() { "管理员权限" } else { "普通权限" }
+            "CvtMouse {VERSION} 啟動（{}）",
+            "CvtMouse {VERSION} started ({})",
+            if win32::is_elevated() {
+                tr!("管理员权限", "系統管理員權限", "administrator")
+            } else {
+                tr!("普通权限", "一般權限", "standard user")
+            }
         ));
         if config.mode == Mode::System {
             if !win32::set_wheel_lines(config.system_lines) {
-                log::warn("兼容模式：改系统滚轮行数失败");
+                log::warn(tr!(
+                    "兼容模式：改系统滚轮行数失败",
+                    "相容模式：無法變更系統滾輪行數",
+                    "Compatibility mode: could not set system scroll lines"
+                ));
             }
         }
         runtime::install(config.clone());
@@ -96,13 +111,27 @@ impl Backend {
                 "version": VERSION,
                 "iconSvg": include_str!("../../ui/logo.svg"),
                 "elevated": win32::is_elevated(),
-                "hint": hint(),
                 "configPath": store::config_path().to_string_lossy(),
                 "logDir": log::dir().to_string_lossy(),
                 "systemLines": win32::wheel_lines(),
             }
         })
         .to_string()
+    }
+
+    /// 手动选择语言时保存枚举值，自动模式下的系统变更不写盘。
+    pub fn save_language(language: String) -> String {
+        let setting =
+            serde_json::from_value(serde_json::Value::String(language)).unwrap_or_default();
+        match runtime::save_language(setting) {
+            Ok(()) => ok(),
+            Err(e) => fail(e),
+        }
+    }
+
+    /// 首选语言变更时只更新后续消息的语言，不重置滚轮状态或写入配置。
+    pub fn set_locale(locale: String) {
+        crate::i18n::set_locale(&locale);
     }
 
     /// 这一刻的实时状态：开关、钩子、统计、最近日志。
@@ -149,7 +178,11 @@ impl Backend {
                 Ok(()) => ok(),
                 Err(error) => fail(error),
             },
-            Err(error) => fail(format!("配置格式不对：{error}")),
+            Err(error) => fail(tr!(
+                "配置格式不对：{error}",
+                "設定格式錯誤：{error}",
+                "Invalid configuration: {error}"
+            )),
         }
     }
 
@@ -165,7 +198,7 @@ impl Backend {
     pub fn shutdown() -> String {
         crate::update::cancel_on_exit();
         runtime::shutdown();
-        log::info("钩子已卸载");
+        log::info(tr!("钩子已卸载", "已移除滾輪攔截", "Scroll hook removed"));
         ok()
     }
 
@@ -183,13 +216,25 @@ impl Backend {
     /// 以管理员身份重新拉起自己。成功后界面应当退出，否则会有两个窗口。
     pub fn relaunch_elevated() -> String {
         if win32::is_elevated() {
-            return fail("已经是管理员权限了");
+            return fail(tr!(
+                "已经是管理员权限了",
+                "已具有系統管理員權限",
+                "Already running as administrator"
+            ));
         }
         if win32::relaunch_elevated() {
-            log::info("已请求以管理员身份重启");
+            log::info(tr!(
+                "已请求以管理员身份重启",
+                "已要求以系統管理員身分重新啟動",
+                "Requested restart as administrator"
+            ));
             ok()
         } else {
-            fail("提权被取消，或者启动失败")
+            fail(tr!(
+                "提权被取消，或者启动失败",
+                "已取消提升權限或啟動失敗",
+                "Elevation canceled or restart failed"
+            ))
         }
     }
 
@@ -201,13 +246,25 @@ impl Backend {
     /// 直接把系统行数改成 `lines`（不走钩子的兼容手段）。
     pub fn set_system_lines(lines: u32) -> String {
         if !(1..=25).contains(&lines) {
-            return fail("每格行数要在 1 到 25 之间");
+            return fail(tr!(
+                "每格行数要在 1 到 25 之间",
+                "每格行數必須介於 1 到 25 之間",
+                "Lines per notch must be between 1 and 25"
+            ));
         }
         if win32::set_wheel_lines(lines) {
-            log::info(format!("系统每格行数改成 {lines}"));
+            log::info(tr!(
+                "系统每格行数改成 {lines}",
+                "系統每格行數改為 {lines}",
+                "Set system lines per notch to {lines}"
+            ));
             ok()
         } else {
-            fail("改系统滚轮行数失败")
+            fail(tr!(
+                "改系统滚轮行数失败",
+                "無法變更系統滾輪行數",
+                "Failed to set system lines per notch"
+            ))
         }
     }
 
@@ -239,8 +296,10 @@ impl Backend {
             steps.push(json!({ "velocity": velocity, "gain": gain, "out": out }));
         }
 
-        log::info(format!(
-            "自检：连滚 12 格（40ms 一格）→ 输出 {out_total} 格"
+        log::info(tr!(
+            "自检：连滚 12 格（40ms 一格）→ 输出 {out_total} 格",
+            "自我測試：連續捲動 12 格（每格 40ms）→ 輸出 {out_total} 格",
+            "Self-test: 12 notches at 40 ms intervals → {out_total} output notches"
         ));
         json!({
             "curve": curve_rows,

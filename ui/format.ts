@@ -2,6 +2,8 @@
 //! class（`bg-card`、`text-muted-foreground`、`rounded-(--radius)`），这里不放
 //! 任何色值。
 
+import { t } from "./i18n";
+
 /** 倍率 → `2.5x`。 */
 export function gainText(gain: number): string {
   return `${gain.toFixed(1)}x`;
@@ -9,5 +11,5 @@ export function gainText(gain: number): string {
 
 /** 速度 → `12.0 格/秒`。 */
 export function speedText(velocity: number): string {
-  return `${velocity.toFixed(1)} 格/秒`;
+  return t("curve.unit", { value: velocity.toFixed(1) });
 }

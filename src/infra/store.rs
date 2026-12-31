@@ -3,6 +3,7 @@
 //! 落在 `%APPDATA%\CvtMouse\config.json`（取不到 `APPDATA` 就退到临时目录）。
 //! 结构、默认值和校验在 [`crate::core::config`]，这里只管文件。
 
+use crate::i18n::tr;
 use std::path::PathBuf;
 
 use crate::core::config::Config;
@@ -21,7 +22,11 @@ pub fn load_config() -> Config {
         Ok(text) => match serde_json::from_str::<Config>(&text) {
             Ok(config) => config,
             Err(error) => {
-                super::log::warn(format!("配置解析失败，先用默认值：{error}"));
+                super::log::warn(tr!(
+                    "配置解析失败，先用默认值：{error}",
+                    "設定解析失敗，使用預設值：{error}",
+                    "Invalid configuration, using defaults: {error}"
+                ));
                 Config::default()
             }
         },
@@ -33,8 +38,26 @@ pub fn load_config() -> Config {
 pub fn save_config(config: &Config) -> Result<(), String> {
     let path = config_path();
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|error| format!("建目录失败：{error}"))?;
+        std::fs::create_dir_all(dir).map_err(|error| {
+            tr!(
+                "建目录失败：{error}",
+                "無法建立目錄：{error}",
+                "Could not create folder: {error}"
+            )
+        })?;
     }
-    let text = serde_json::to_string_pretty(config).map_err(|error| format!("序列化失败：{error}"))?;
-    std::fs::write(&path, text).map_err(|error| format!("写文件失败：{error}"))
+    let text = serde_json::to_string_pretty(config).map_err(|error| {
+        tr!(
+            "序列化失败：{error}",
+            "無法序列化設定：{error}",
+            "Could not serialize settings: {error}"
+        )
+    })?;
+    std::fs::write(&path, text).map_err(|error| {
+        tr!(
+            "写文件失败：{error}",
+            "無法寫入檔案：{error}",
+            "Could not write file: {error}"
+        )
+    })
 }

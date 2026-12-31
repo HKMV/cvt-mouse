@@ -6,6 +6,7 @@
 //! 为什么按节拍而不是一次发完：一次发 5 格是「跳」，5 次每 8ms 一格是「滚」。
 //! 节拍同时给注入速率设了上限（125 格/秒），快滚时不会把应用的输入队列灌满。
 
+use crate::i18n::tr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
@@ -46,7 +47,11 @@ pub fn spawn() {
         .spawn(injector_loop);
     if let Err(error) = spawned {
         // 没有注入线程就等于「拦下来但不发」：变速整体失效，和装不上钩子同档。
-        log::error(format!("注入线程起不来：{error}"));
+        log::error(tr!(
+            "注入线程起不来：{error}",
+            "無法啟動注入執行緒：{error}",
+            "Could not start the injection thread: {error}"
+        ));
     }
 }
 
@@ -85,9 +90,11 @@ fn injector_loop() {
             }
             let fails = FAILS_IN_A_ROW.fetch_add(1, Ordering::Relaxed) + 1;
             if fails == MAX_FAILS {
-                log::warn(
+                log::warn(tr!(
                     "注入连续失败：多半是目标窗口提权了（UIPI 拦掉注入）。已自动关闭变速，滚轮恢复原生。",
-                );
+                    "連續注入失敗，目標視窗可能具有較高權限（UIPI 阻擋注入）。已自動停用變速並恢復原速。",
+                    "Repeated injection failures, possibly blocked by UIPI in an elevated window. Acceleration disabled automatically."
+                ));
                 super::set_enabled(false);
             }
         }

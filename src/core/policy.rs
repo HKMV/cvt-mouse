@@ -9,6 +9,7 @@
 use super::config::{Config, Mode};
 use super::curve::{Accumulator, Curve, Meter};
 use super::stats::Stats;
+use crate::i18n::tr;
 
 /// 一格滚轮的标准单位。
 pub const NOTCH: i32 = 120;
@@ -141,8 +142,10 @@ impl Policy {
         // 这条是安全阀——没有它，别的软件注入的大增量（或回灌成的环）会被我们成倍放大。
         if units.abs() > MAX_SANE_UNITS || velocity > MAX_SANE_VELOCITY {
             self.stats.passed += 1;
-            self.debug = Some(format!(
+            self.debug = Some(tr!(
                 "放行（异常事件）原始={units} 速度={velocity:.0}/s 倍率={gain:.2} extra={extra:x} flags={flags:x} 目标={}",
+                "放行（異常事件）原始={units} 速度={velocity:.0}/s 倍率={gain:.2} extra={extra:x} flags={flags:x} 目標={}",
+                "Passed unusual event: raw={units} speed={velocity:.0}/s gain={gain:.2} extra={extra:x} flags={flags:x} target={}",
                 env.exe
             ));
             return Act::Pass;
@@ -159,8 +162,10 @@ impl Policy {
 
         // 留证据：快滚时（或者收到非标准值）把原始数据记下来，用完就停。
         if velocity >= 8.0 || units % NOTCH != 0 {
-            self.debug = Some(format!(
+            self.debug = Some(tr!(
                 "滚轮 原始={units} 速度={velocity:.0}/s 倍率={gain:.2} 输出={out} extra={extra:x} 注入={} 目标={}",
+                "滾輪 原始={units} 速度={velocity:.0}/s 倍率={gain:.2} 輸出={out} extra={extra:x} 注入={} 目標={}",
+                "Wheel raw={units} speed={velocity:.0}/s gain={gain:.2} output={out} extra={extra:x} injected={} target={}",
                 flags & LLMHF_INJECTED != 0,
                 env.exe
             ));

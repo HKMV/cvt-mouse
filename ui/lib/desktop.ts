@@ -6,6 +6,7 @@
 import { effect } from "nsh";
 import { Application, currentWindow, Tray } from "nsh/desktop";
 import type { WindowRef } from "nsh/desktop";
+import { currentLocale, t } from "../i18n";
 import * as api from "./api";
 
 /** 窗口句柄。`currentWindow()` 只能在渲染期间调，所以渲染时取一次存这儿。 */
@@ -14,6 +15,7 @@ let handle: WindowRef | null = null;
 /** 在根组件里调一次。 */
 export function bindWindow(): void {
   if (!handle) handle = currentWindow();
+  effect(() => handle?.set({ title: `CvtMouse ${t("name")}` }));
 }
 
 export function hideToTray(): void {
@@ -37,15 +39,16 @@ export function installTray(options: { enabled: () => boolean; onToggle: () => v
   effect(() => {
     const enabled = options.enabled();
     // 只在状态真的变了时重设：快照每秒好几份，每份都 Tray.set 等于不停重建原生菜单。
-    if (String(enabled) === last) return;
-    last = String(enabled);
+    const signature = `${enabled}:${currentLocale()}`;
+    if (signature === last) return;
+    last = signature;
     Tray.set({
-      tooltip: `CvtMouse · ${enabled ? "变速已开启" : "变速已关闭"}`,
+      tooltip: `CvtMouse · ${enabled ? t("state.on") : t("state.off")}`,
       menu: [
-        { label: enabled ? "关闭变速" : "开启变速", onSelect: options.onToggle },
+        { label: enabled ? t("tray.off") : t("tray.on"), onSelect: options.onToggle },
         { type: "separator" },
-        { label: "显示窗口", onSelect: showWindow },
-        { label: "退出", onSelect: quit },
+        { label: t("tray.show"), onSelect: showWindow },
+        { label: t("tray.exit"), onSelect: quit },
       ],
       onClick: showWindow,
     });

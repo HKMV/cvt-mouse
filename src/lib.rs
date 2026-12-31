@@ -16,6 +16,7 @@
 
 mod api;
 mod core;
+mod i18n;
 mod infra;
 mod runtime;
 mod sys;

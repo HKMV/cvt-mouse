@@ -28,6 +28,7 @@
 mod hook;
 mod pump;
 
+use crate::i18n::tr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 
@@ -92,13 +93,23 @@ impl Engine {
         // 级别先落地，下面这几行才会按新门槛走。
         log::set_levels(config.log_level, config.log_file_level);
         self.config = config;
-        log::info(format!(
+        log::info(tr!(
             "配置已生效：{}，曲线 {} 个断点，按应用规则 {} 条，跳过 {} 个进程，平滑{}",
-            if self.config.enabled { "已开启" } else { "已关闭" },
+            "設定已套用：{}，曲線節點 {} 個，應用程式規則 {} 條，略過 {} 個處理程序，平滑{}",
+            "Settings applied: {}, {} points, {} app rules, {} exclusions, smoothing {}",
+            if self.config.enabled {
+                tr!("已开启", "已開啟", "enabled")
+            } else {
+                tr!("已关闭", "已關閉", "disabled")
+            },
             self.policy.points(),
             self.config.apps.len(),
             self.config.skip.len(),
-            if self.config.smooth { "开" } else { "关" }
+            if self.config.smooth {
+                tr!("开", "開", "on")
+            } else {
+                tr!("关", "關", "off")
+            }
         ));
     }
 
@@ -151,21 +162,45 @@ fn tune_window_frame() {
         for attempt in 1..=30 {
             if win32::soften_window_frame() {
                 if attempt == 1 {
-                    log::debug("窗口边框：已改成无描边 + 圆角".to_string());
+                    log::debug(tr!(
+                        "窗口边框：已改成无描边 + 圆角",
+                        "視窗邊框：已移除外框並套用圓角",
+                        "Window border removed and rounded corners applied"
+                    ));
                 } else {
-                    log::debug(format!("窗口边框：第 {attempt} 次重试后改成无描边 + 圆角"));
+                    log::debug(tr!(
+                        "窗口边框：第 {attempt} 次重试后改成无描边 + 圆角",
+                        "視窗邊框：第 {attempt} 次重試後移除外框並套用圓角",
+                        "Window border removed and rounded corners applied on retry {attempt}"
+                    ));
                 }
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        log::warn("窗口边框：系统不让改（多半是旧版 Windows），保持默认".to_string());
+        log::warn(tr!(
+            "窗口边框：系统不让改（多半是旧版 Windows），保持默认",
+            "無法變更視窗邊框，保留系統預設值",
+            "Windows denied the border change. Keeping defaults."
+        ));
     });
 }
 
 /// 换配置，不重装钩子。
 pub fn reload(config: Config) {
     lock().apply(config);
+}
+
+/// 只更改语言偏好，不重装钩子、不重置统计、不触碰系统滚动行数。
+pub fn save_language(language: crate::core::config::Language) -> Result<(), String> {
+    let mut state = lock();
+    let next = Config {
+        language,
+        ..state.config.clone()
+    };
+    store::save_config(&next)?;
+    state.config = next;
+    Ok(())
 }
 
 /// 当前配置的一份拷贝。
@@ -198,10 +233,23 @@ pub fn set_enabled(on: bool) {
         (state.config.enabled, saved)
     };
     pump::clear_pending();
-    log::info(format!("总开关：{}", if enabled { "开启" } else { "关闭" }));
+    log::info(tr!(
+        "总开关：{}",
+        "總開關：{}",
+        "Acceleration: {}",
+        if enabled {
+            tr!("开启", "開啟", "enabled")
+        } else {
+            tr!("关闭", "關閉", "disabled")
+        }
+    ));
     if let Err(error) = saved {
         // 用户刚点的那一下没生效：得说清是存盘失败，不能只是「记一笔」。
-        log::error(format!("配置存盘失败：{error}"));
+        log::error(tr!(
+            "配置存盘失败：{error}",
+            "無法儲存設定：{error}",
+            "Could not save configuration: {error}"
+        ));
     }
 }
 

@@ -18,6 +18,7 @@
 //! 默认界面 `Info`、文件 `Debug`：逐格决策行是 `Debug`，平时不刷界面，但事后
 //! 翻文件还在。级别本身在配置里，改配置走 [`set_levels`]。
 
+use crate::i18n::tr;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -123,7 +124,13 @@ pub fn set_levels(view: Level, file: Level) {
     };
     if changed {
         // 这一行本身也过新门槛：界面调到 Warn 就只在文件里留个痕。
-        info(format!("日志级别：界面 {}，文件 {}", view.tag(), file.tag()));
+        info(tr!(
+            "日志级别：界面 {}，文件 {}",
+            "記錄層級：介面 {}，檔案 {}",
+            "Log levels: display {}, file {}",
+            view.tag(),
+            file.tag()
+        ));
     }
 }
 

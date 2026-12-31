@@ -6,6 +6,7 @@
 //! 这里**不碰文件系统**：读盘和落盘在 [`crate::infra::store`]，所以本模块的
 //! 校验逻辑可以直接单测。
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -37,10 +38,36 @@ pub enum Level {
     Debug,
 }
 
+/// 保存用户选择，不把跟随系统解析出的临时语言写回配置。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Language {
+    #[serde(rename = "zh-CN")]
+    Simplified,
+    #[serde(rename = "zh-TW")]
+    Traditional,
+    #[serde(rename = "en")]
+    English,
+    #[default]
+    #[serde(other, rename = "system")]
+    System,
+}
+
+impl Language {
+    pub fn resolve(self, system: &str) -> &str {
+        match self {
+            Self::System => system,
+            Self::Simplified => "zh-CN",
+            Self::Traditional => "zh-TW",
+            Self::English => "en",
+        }
+    }
+}
+
 /// 一份配置。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    pub language: Language,
     /// 总开关。
     pub enabled: bool,
     /// 实现方式。
@@ -74,6 +101,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            language: Language::System,
             enabled: true,
             mode: Mode::Hook,
             curve: DEFAULT_CURVE.to_vec(),
@@ -97,26 +125,50 @@ impl Config {
     /// 错误文案是给用户直接看的：说清哪个值不对、该在什么范围。
     pub fn validate(&self) -> Result<(), String> {
         if self.curve.len() < 2 {
-            return Err("曲线至少要有两个断点".to_string());
+            return Err(tr!(
+                "曲线至少要有两个断点",
+                "曲線至少需要兩個節點",
+                "The curve requires at least two points"
+            ));
         }
         for (velocity, gain) in &self.curve {
             if !velocity.is_finite() || *velocity < 0.0 || *velocity > 200.0 {
-                return Err(format!("速度断点要在 0 到 200 格/秒之间，现在是 {velocity}"));
+                return Err(tr!(
+                    "速度断点要在 0 到 200 格/秒之间，现在是 {velocity}",
+                    "速度節點必須介於 0 到 200 格/秒之間，目前為 {velocity}",
+                    "Speed must be between 0 and 200 notches/s, got {velocity}"
+                ));
             }
             if !gain.is_finite() || *gain < 0.1 || *gain > 20.0 {
-                return Err(format!("倍率要在 0.1 到 20 之间，现在是 {gain}"));
+                return Err(tr!(
+                    "倍率要在 0.1 到 20 之间，现在是 {gain}",
+                    "倍率必須介於 0.1 到 20 之間，目前為 {gain}",
+                    "Multiplier must be between 0.1 and 20, got {gain}"
+                ));
             }
         }
         for (exe, gain) in &self.apps {
             if exe.trim().is_empty() {
-                return Err("按应用规则里的程序名不能为空".to_string());
+                return Err(tr!(
+                    "按应用规则里的程序名不能为空",
+                    "應用程式規則中的程式名稱不可空白",
+                    "The executable name in an app rule cannot be empty"
+                ));
             }
             if !gain.is_finite() || *gain < 0.1 || *gain > 20.0 {
-                return Err(format!("{exe} 的倍率要在 0.1 到 20 之间，现在是 {gain}"));
+                return Err(tr!(
+                    "{exe} 的倍率要在 0.1 到 20 之间，现在是 {gain}",
+                    "{exe} 的倍率必須介於 0.1 到 20 之間，目前為 {gain}",
+                    "Multiplier for {exe} must be between 0.1 and 20, got {gain}"
+                ));
             }
         }
         if self.mode == Mode::System && !(1..=25).contains(&self.system_lines) {
-            return Err("兼容模式的每格行数要在 1 到 25 之间".to_string());
+            return Err(tr!(
+                "兼容模式的每格行数要在 1 到 25 之间",
+                "相容模式的每格行數必須介於 1 到 25 之間",
+                "Compatibility mode requires 1 to 25 lines per notch"
+            ));
         }
         Ok(())
     }
@@ -140,6 +192,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_is_optional_and_round_trips() {
+        for input in [
+            r#"{"enabled":false}"#,
+            r#"{"enabled":false,"language":"fr"}"#,
+        ] {
+            let config: Config = serde_json::from_str(input).unwrap();
+            assert!(!config.enabled);
+            assert_eq!(config.language, Language::System);
+            assert_eq!(config.language.resolve("zh-TW"), "zh-TW");
+        }
+        for tag in ["system", "en", "zh-CN", "zh-TW"] {
+            let config: Config =
+                serde_json::from_value(serde_json::json!({"language":tag})).unwrap();
+            assert_eq!(serde_json::to_value(&config).unwrap()["language"], tag);
+        }
+    }
 
     #[test]
     fn default_config_is_valid() {

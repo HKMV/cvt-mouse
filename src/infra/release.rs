@@ -11,6 +11,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use zip::ZipArchive;
 
 use crate::sys::update::file_version;
+use crate::update::UpdateError;
 
 const RELEASES: &str = "https://github.com/HKMV/cvt-mouse/releases";
 const MAX_ZIP: u64 = 64 * 1024 * 1024;
@@ -48,7 +49,7 @@ fn tag_location(location: &str) -> Option<Version> {
 }
 
 /// 优先读取跳转目标，不消耗 GitHub API 匿名额度。只有跳转不可用时再查 API。
-pub fn latest() -> Result<Version, String> {
+pub fn latest() -> Result<Version, UpdateError> {
     if let Ok(response) = client(0, 15).get(format!("{RELEASES}/latest")).call()
         && response.status().is_redirection()
         && let Some(location) = response
@@ -62,23 +63,24 @@ pub fn latest() -> Result<Version, String> {
     let mut response = client(3, 15)
         .get("https://api.github.com/repos/HKMV/cvt-mouse/releases/latest")
         .call()
-        .map_err(|e| format!("无法检查 GitHub 更新（{e}）"))?;
+        .map_err(|e| UpdateError::Check(e.to_string()))?;
     let mut bytes = Vec::new();
     response
         .body_mut()
         .as_reader()
         .take(512 * 1024)
         .read_to_end(&mut bytes)
-        .map_err(|_| "无法读取版本信息")?;
-    let info: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "版本信息格式错误")?;
+        .map_err(|_| UpdateError::ReadVersion)?;
+    let info: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| UpdateError::BadVersion)?;
     info["tag_name"]
         .as_str()
         .and_then(stable_version)
         .filter(|_| info["draft"] == false && info["prerelease"] == false)
-        .ok_or_else(|| "未找到正式版本".into())
+        .ok_or(UpdateError::NoStable)
 }
 
-fn checksum(sums: &str, name: &str) -> Result<[u8; 32], String> {
+fn checksum(sums: &str, name: &str) -> Result<[u8; 32], UpdateError> {
     let mut hashes = sums.lines().filter_map(|line| {
         let (hash, path) = line.split_once("  ")?;
         (path.strip_prefix("./").unwrap_or(path) == name).then_some(hash)
@@ -88,11 +90,11 @@ fn checksum(sums: &str, name: &str) -> Result<[u8; 32], String> {
             let mut bytes = [0; 32];
             for (i, byte) in bytes.iter_mut().enumerate() {
                 *byte = u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16)
-                    .map_err(|_| "校验值格式错误")?;
+                    .map_err(|_| UpdateError::BadHash)?;
             }
             Ok(bytes)
         }
-        _ => Err("发布包的 SHA-256 校验信息缺失或有误".into()),
+        _ => Err(UpdateError::NoHash),
     }
 }
 
@@ -101,60 +103,60 @@ fn read_zip(
     total: Option<u64>,
     expected: &[u8; 32],
     mut progress: impl FnMut(u64, Option<u64>),
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, UpdateError> {
     if total.is_some_and(|size| size == 0 || size > MAX_ZIP) {
-        return Err("更新包大小异常".into());
+        return Err(UpdateError::Size);
     }
     let mut data = Vec::with_capacity(total.unwrap_or(0) as usize);
     let mut digest = Sha256::new();
     let mut buffer = [0; 32 * 1024];
     loop {
-        let n = reader.read(&mut buffer).map_err(|_| "下载中断，请重试")?;
+        let n = reader
+            .read(&mut buffer)
+            .map_err(|_| UpdateError::Interrupted)?;
         if n == 0 {
             break;
         }
         let received = (data.len() + n) as u64;
         if received > total.unwrap_or(MAX_ZIP) {
-            return Err("更新包大小异常".into());
+            return Err(UpdateError::Size);
         }
         digest.update(&buffer[..n]);
         data.extend_from_slice(&buffer[..n]);
         progress(received, total);
     }
     if data.is_empty() || total.is_some_and(|size| size != data.len() as u64) {
-        return Err("更新包下载不完整".into());
+        return Err(UpdateError::Incomplete);
     }
     if digest.finalize().as_slice() != expected {
-        return Err("更新包 SHA-256 校验失败，已取消安装".into());
+        return Err(UpdateError::Hash);
     }
     Ok(data)
 }
 
 /// 只读取指定的常规文件，永远不把压缩包中的路径拼入本地路径。
-fn extract(data: &[u8], dir: &Path, version: &Version) -> Result<TempPath, String> {
-    let mut zip = ZipArchive::new(Cursor::new(data)).map_err(|_| "无法打开更新包")?;
-    let mut entry = zip
-        .by_name(EXE_ENTRY)
-        .map_err(|_| "更新包中缺少 CvtMouse.exe")?;
+fn extract(data: &[u8], dir: &Path, version: &Version) -> Result<TempPath, UpdateError> {
+    let mut zip = ZipArchive::new(Cursor::new(data)).map_err(|_| UpdateError::Open)?;
+    let mut entry = zip.by_name(EXE_ENTRY).map_err(|_| UpdateError::Missing)?;
     let size = entry.size();
     if !entry.is_file() || entry.is_symlink() || entry.encrypted() || !(1..=MAX_EXE).contains(&size)
     {
-        return Err("更新包中的程序文件异常".into());
+        return Err(UpdateError::Invalid);
     }
     let mut file = tempfile::Builder::new()
         .prefix(".cvtmouse-")
         .suffix(".exe")
         .tempfile_in(dir)
-        .map_err(|_| "无法写入程序目录，请检查权限或将程序移到可写目录")?;
+        .map_err(|_| UpdateError::NoWrite)?;
     let count = io::copy(&mut entry.by_ref().take(size + 1), &mut file)
-        .map_err(|_| "解压更新包失败，请检查磁盘空间")?;
+        .map_err(|_| UpdateError::Extract)?;
     if count != size {
-        return Err("解压后的程序不完整".into());
+        return Err(UpdateError::Truncated);
     }
-    file.as_file().sync_all().map_err(|_| "无法保存新版本")?;
+    file.as_file().sync_all().map_err(|_| UpdateError::Save)?;
     let path = file.into_temp_path();
     if file_version(&path).as_ref() != Some(version) {
-        return Err("程序文件与发布版本不符，已取消安装".into());
+        return Err(UpdateError::Mismatch);
     }
     Ok(path)
 }
@@ -164,26 +166,26 @@ pub fn download(
     version: &Version,
     dir: &Path,
     progress: impl FnMut(u64, Option<u64>),
-) -> Result<TempPath, String> {
+) -> Result<TempPath, UpdateError> {
     let base = format!("{RELEASES}/download/v{version}");
     let name = format!("CvtMouse-v{version}-windows-x64.zip");
     let http = client(5, 180);
     let sums = http
         .get(format!("{base}/SHA256SUMS.txt"))
         .call()
-        .map_err(|_| "获取更新校验信息失败，请稍后重试")?
+        .map_err(|_| UpdateError::GetChecksum)?
         .body_mut()
         .with_config()
         .limit(64 * 1024)
         .read_to_string()
-        .map_err(|_| "读取更新校验信息失败")?;
+        .map_err(|_| UpdateError::ReadChecksum)?;
     let expected = checksum(&sums, &name)?;
     let mut response = http
         .get(format!("{base}/{name}"))
         .call()
-        .map_err(|_| "连接 GitHub 下载服务器失败，请重试")?;
+        .map_err(|_| UpdateError::Connect)?;
     if response.status() != 200 {
-        return Err("下载服务器未返回完整的更新包".into());
+        return Err(UpdateError::Response);
     }
     let total = response
         .headers()

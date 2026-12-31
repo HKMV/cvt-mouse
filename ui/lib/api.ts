@@ -5,6 +5,8 @@
 //!
 //! 类型是手写的，和 `src/lib.rs` / `src/core/config.rs` 一一对应；字段改名时两边一起改。
 
+import { systemLocale } from "../i18n";
+import type { Language } from "../i18n";
 import { Backend } from "cvtmouse/native";
 
 /** 变速的实现方式。 */
@@ -18,6 +20,7 @@ export type LogLevel = "error" | "warn" | "info" | "debug";
 
 /** 一份配置（磁盘格式 = 界面草稿格式）。 */
 export interface Config {
+  language: Language;
   enabled: boolean;
   mode: Mode;
   curve: CurvePoint[];
@@ -43,8 +46,6 @@ export interface Meta {
   version: string;
   iconSvg: string;
   elevated: boolean;
-  /** 权限不足时的一句话，够用时是空串。 */
-  hint: string;
   configPath: string;
   logDir: string;
   /** 系统当前的「每格滚几行」。 */
@@ -115,7 +116,15 @@ export interface SelfTest {
 }
 
 export function boot(): Boot {
-  return JSON.parse(Backend.boot()) as Boot;
+  return JSON.parse(Backend.boot(systemLocale())) as Boot;
+}
+
+export function saveLanguage(language: Language): Result {
+  return JSON.parse(Backend.saveLanguage(language)) as Result;
+}
+
+export function setMessageLocale(tag: string): void {
+  Backend.setLocale(tag);
 }
 
 export function snapshot(): Snapshot {
