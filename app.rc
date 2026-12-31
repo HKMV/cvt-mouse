@@ -1,3 +1,4 @@
+#pragma code_page(65001)
 // 1 号图标同时用于资源管理器、窗口和托盘。版本由 build.rs 从 Cargo.toml 生成。
 1 ICON "assets/icon.ico"
 1 VERSIONINFO
