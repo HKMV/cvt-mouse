@@ -110,57 +110,21 @@ nsh run          # 起开发宿主（TSX 改动热更新，Rust 改动重建并�
 nsh check        # cargo check + 入口与 ui/ 的类型检查
 nsh test         # cargo test + ui/ 下的界面测试（无窗口）
 nsh build        # 只出 bundle（.nsh/out），不打包
-.\package.ps1    # 打 Windows 包（exe + zip）、把 nsh/ 内嵌进 exe、压到最小
+.\package.ps1    # 打 Windows 包（exe + zip）、将界面字节码编入 exe
 ```
 
-工具链是 nsh 0.7.2：`Cargo.toml` 的 `nsh-core` / `nsh-base` 必须和它对齐，CI 里也钉着
+工具链是 nsh 0.12.0：`Cargo.toml` 的 `nsh-core`、`nsh-base`、`nsh-platform-windows` 必须和它对齐，CI 里也钉着
 同一个版本（见下面「发布」一节）。
 
-### 打包体积与编译优化
+### 单文件发布
 
-exe **16.12 MB**、zip **7.75 MB**（0.1.3 是 30.97 / 13.03 MB）。
-大头是两个开关：`panic=abort`（−11.8 MB）和删掉根本没用到的 `nsh-base` 依赖（−3.63 MB，
-它把语法高亮那套 `syntect` / `oniguruma` 拖进了包）。
+从 0.1.6 起，发布版使用 `src/main.rs` 启动 nsh Windows 宿主。nsh 0.12 的默认发布入口只读 exe 旁的 `nsh/`，已不再读取 `NSH_APP_DIR`。为保留单文件分发，`package.ps1` 先检查 CLI 和 Rust 依赖的版本，再执行 `nsh build --release`，最后用 `cargo build --release --locked --features standalone --bin CvtMouse` 打包。
 
-全部细节都在 **[docs/build-size.md](docs/build-size.md)**：每一档的实测字节数、runner 的
-feature 由谁决定、`wgpu` 为什么不在包里（附取证）、试过但没采用的 nightly `build-std` 和
-UPX、以及还剩哪些压不动（`net` 416 KB + `svg` 2.03 MB，被 nsh 挡着）。
+- `bundle.nshc` 和 `nsh.json` 编入 exe。启动时直接在内存中加载界面，不再解包到 `%LOCALAPPDATA%\CvtMouse\runtime`。旧版留下的缓存不影响使用。
+- `build.rs` 将 `Cargo.toml` 的版本和 Windows 图标写入 `app.rc` 对应的资源。界面标题栏的 SVG 由 `Backend.boot()` 提供。
+- `Cargo.toml` 中的 `[profile.release]` 直接控制产物大小。宿主只开 `js`、`plot` 和 `svg`，不需要网络请求和编辑器。旧版打包体积的对照数据见 [docs/build-size.md](docs/build-size.md)。
 
-### exe 属性页里的版本
-
-`nsh package` 会把它的 runner 复制成 `CvtMouse.exe`、把图标补进去，但**不写版本资源**
-（`nsh.exe` 里连 `VS_VERSION_INFO` 这个字符串都没有），所以属性页的「文件版本」本来是空的。
-版本信息只能由我们自己的 crate 带进去：`app.rc` 写一份 VERSIONINFO，`build.rs` 把里面的
-`@VERSION@` / `@VERSION_QUAD@` 换成 `Cargo.toml` 的 `version`（版本号只有一处真相，发版
-流程里不用像别的项目那样 sed 改 app.rc），`embed-resource` 编成资源段随 crate 链进 exe。
-
-实测（`package.ps1` 那档产物）：`FileVersion` / `ProductVersion` 就是 `Cargo.toml` 的
-`version`（0.1.4 打出来是 `0.1.4`），另有 `ProductName CvtMouse` /
-`FileDescription CvtMouse 鼠标无级变速` / `OriginalFilename CvtMouse.exe`。
-
-### 单文件产物：`nsh/` 内嵌进 exe
-
-用户拿到的只有一个 `CvtMouse.exe`，**没有 `nsh\` 目录**。做法是打包时把整个 `nsh/`
-按 `[u16 名字长度][名字 UTF-8][u32 数据长度][数据]` 拼成 payload 挂在 exe 尾巴上，末尾
-再跟 `[u64 payload 长度][16 字节魔数]`；程序自己在 `.CRT$XCU`
-（CRT 的初始化段，比 `main` 早）把 payload 解到
-`%LOCALAPPDATA%\CvtMouse\runtime\<payload 摘要>\`，然后把 `NSH_APP_DIR` 指过去——runner
-就当那是它的 `nsh/`。解包逻辑在 `src/infra/embed.rs`，挂尾巴在 `package.ps1`。
-
-为什么要绕这一圈：nsh 0.7.2 的 runner 里，应用目录只有两个来源
-（`current_exe().parent()/nsh` 或 `NSH_APP_DIR`），`AssetBase` 只有「目录」和「HTTP」
-两种（没有内存态），`nsh package` 也没有内嵌开关。不改 nsh 又要单文件，就只能让 exe
-自己把资源写出来。
-
-三个已知代价（都不影响使用，写下来免得以后踩）：
-
-* 第一次启动要解 90 KB 到 `%LOCALAPPDATA%`：实测冷启动到窗口出现 317 ms，第二次
-  283 ms，且**第二次不写盘**（目录按 payload 摘要分，命中直接复用）；
-* 设了 `NSH_APP_DIR` 之后 nsh 把自己当「开发运行」（`nsh-windows-app` 里
-  `developing = NSH_APP_DIR.is_some()`）：login item 不注册、nsh 自己那套日志过滤器放
-  宽。本程序不注册开机自启、日志走自己写的那份，所以这两条都碰不到；
-* 缓存目录不自动清理（每个版本约 90 KB），删掉会自动重建。`nsh run` / `nsh test` 里
-  exe 尾巴上没有魔数，这段逻辑看一眼就返回，开发流程一个字不变。
+### 目录结构
 
 目录按「谁碰什么」分开：改算法不用碰系统接口，改界面不用碰 Win32：
 
@@ -171,6 +135,7 @@ App.tsx                 入口，只 mount（必须在仓库根：nsh 认 `nsh.j
 app.rc                  Windows 资源脚本：exe 属性页里的产品名 / 说明 / 版本（版本是占位符）
 build.rs                把 app.rc 的占位符换成 Cargo.toml 的 version，再编进资源段
 src/                    Rust 后端
+├─ main.rs              Windows 单文件入口（standalone 特性）
 ├─ lib.rs               只有注册（nsh 要求 `#[native_module]` 在 crate 根）
 ├─ api/                 nsh 边界：Backend 的每个方法，JSON 文本进出
 ├─ runtime/             编排：把 core 的判断接到 Windows 输入链路上
@@ -188,17 +153,17 @@ src/                    Rust 后端
 │  └─ clock.rs          时间戳（SYSTEMTIME）与单调毫秒
 └─ infra/               落地：只有这里写文件
    ├─ log.rs            内存环形缓冲 + 500ms 落盘（钩子回调里禁止 IO）
-   ├─ store.rs          config.json 的路径与读写
-   └─ embed.rs          exe 尾巴上的 nsh/ 解包（进程起来的第一件事）
+   └─ store.rs          config.json 的路径与读写
 ui/                     TSX 界面
 ├─ Settings.tsx         整页设置（顶栏兼任标题栏和拖动区，四边四角拖边也在里面）
 ├─ format.ts            倍率/速度的文字
-├─ logo.svg             图标矢量原图（界面左上角直接 import，`assets/icon.png` 由它导出）
+├─ logo.svg             图标矢量原图（由后端内嵌，`assets/icon.png` 由它导出）
 ├─ components/ui.tsx    卡片、一行设置、读数（只有布局，没有控件）
 └─ lib/                外部依赖
    ├─ api.ts            唯一 import cvtmouse/native 的地方
    └─ desktop.ts        托盘图标 + 关窗收进托盘
-assets/                 打包与展示素材（前端不 import 这里的东西，原因见下）
+assets/                 打包与展示素材
+├─ icon.ico             Windows 资源图标（多尺寸）
 ├─ icon.png             1024×1024，`nsh.json` 的 `"icon"` 指它（`nsh package` 用）
 └─ screenshots/         README 里的界面截图（中英文各一套时按 `-zh` / `-en` 分开）
 .github/workflows/      推 `v*` tag 自动打包发版（见下面「发布」）
@@ -219,15 +184,7 @@ tools/notes-reflow.py   发布说明的软换行合并（CI 兜底 + 本地自�
   --screenshot=assets\icon.png "file:///$(($PWD.Path -replace '\\','/'))/ui/logo.svg"
 ```
 
-矢量原图放在 `ui/` 而不是 `assets/`，是因为 nsh 打包时**把每个被 import 的图按它在仓库里的相对路径**塞进包里的 `nsh/assets/`——图本身在 `assets/` 下就会叠成 `nsh/assets/assets/…`。同一次 `nsh build` 里放三个探针实测过落点：
-
-| import 的源文件 | 包里的路径 |
-|---|---|
-| `../assets/icon.svg` | `nsh/assets/assets/icon.svg` |
-| `../icon.svg`（仓库根） | `nsh/assets/icon.svg` |
-| `./logo.svg`（在 `ui/` 下） | `nsh/assets/ui/logo.svg` |
-
-`assets/` 那份只给 `nsh.json` 的 `"icon"` 和 README 截图用，不进这条流水线，所以放哪都不会被复制。
+更新 PNG 后，用 `nsh package --target windows --out .nsh/icons` 生成图标，将 `.nsh/icons/CvtMouse/nsh/icon.ico` 同步到 `assets/icon.ico`。
 
 自检就一句话：**每个目录只有一个「为什么存在」，看它碰了什么就知道有没有错位**。
 `core` 里出现 `windows_sys` 或 `std::fs` 是错位；`sys` 里出现 `serde_json` 是错位；
@@ -264,8 +221,7 @@ tools/notes-reflow.py   发布说明的软换行合并（CI 兜底 + 本地自�
 ## 发布
 
 版本号写在**两处**，发版前都要改（CI 会核对，不一致直接失败）：`Cargo.toml` 的
-`version` 和 `nsh.json` 的 `version`——后者才是 `nsh package` 用的那个，也是界面和
-exe 属性页显示的那个。
+`version` 和 `nsh.json` 的 `version`。同时递增 `nsh.json` 的 `build`。界面和 exe 属性页读取 Cargo 版本。
 
 ```sh
 # 1. 写发布说明。一段一行、一项一行，别按 80 列手工折行：
@@ -283,19 +239,18 @@ git push origin v0.1.0
 
 1. 检出这个 tag，装 Rust stable 和 nsh；
 2. 核对 tag 与 `Cargo.toml`、`nsh.json` 的版本；
-3. 跑 `package.ps1`（`opt-level=z` + `lto=fat`，本机约 3.5 分钟、CI 冷缓存 16~23 分钟），
-   把 `nsh/` 内嵌进 exe，再改名成 `CvtMouse-<tag>-windows-x64.zip`
+3. 跑 `package.ps1`（`opt-level=z` + `lto=fat`），生成单文件程序并打包成 `CvtMouse-<tag>-windows-x64.zip`
    （程序目录里只有一个 exe，外加 README + LICENSE）；
 4. 生成 `SHA256SUMS.txt`，用 tag 说明当发布正文，建 Release（已存在则只覆盖产物和正文）。
 
 想重发同一个 tag：Actions 页面手动 Run workflow、填 tag 名即可，不用重建 tag。
 发布说明里如果混进了手工折行，CI 会用 `tools/notes-reflow.py` 自动合并并留一条 warning。
 
-**nsh 在 CI 里是钉版本的**（`env.NSH_VERSION`，现在 `v0.7.2`，和 `Cargo.toml` 的
-`nsh-core` / `nsh-base` 对齐）。安装脚本默认装 `latest`，而上游 2026-11-25 把 latest
+**nsh 在 CI 里是钉版本的**（`env.NSH_VERSION`，现在 `v0.12.0`，和 `Cargo.toml` 的
+三项 nsh 依赖对齐）。安装脚本默认装 `latest`，而上游 2026-11-25 把 latest
 从 0.6.1 换成了 0.7.1——0.7.1 直接拒绝 0.6 时代的依赖（`cvtmouse 0.1.0 requires
 nsh-core ^0.6.1`），v0.1.0 第一次发版就是这么挂的。升 nsh 是四件事一起做：改
-`Cargo.toml` 那两个依赖、改这里的 `NSH_VERSION`、跑 `nsh check` / `nsh test`、
+`Cargo.toml` 的三项 nsh 依赖、改这里的 `NSH_VERSION`、跑 `nsh check` / `nsh test`、
 再实机看一眼界面（0.7 起窗口更晚才进合成器，`DwmSetWindowAttribute` 要重试才生效，
 见 `runtime::tune_window_frame`）。
 

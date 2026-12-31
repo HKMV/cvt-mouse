@@ -41,6 +41,7 @@ export interface Config {
 /** 启动时那点环境信息。 */
 export interface Meta {
   version: string;
+  iconSvg: string;
   elevated: boolean;
   /** 权限不足时的一句话，够用时是空串。 */
   hint: string;

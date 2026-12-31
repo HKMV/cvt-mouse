@@ -1,16 +1,14 @@
-//! 构建脚本：把 `app.rc` 里的版本占位符换成 `Cargo.toml` 的版本，再编进资源段。
-//!
-//! 为什么需要它：`nsh package` 会把自己的 runner 复制成 `<名字>.exe` 并把图标补进去，
-//! 但**不写版本资源**（`nsh.exe` 里连 `VS_VERSION_INFO` 这个字符串都没有），于是
-//! exe 属性页的「文件版本 / 产品版本」是空的。资源只能由我们自己的 crate 带进去。
-//!
-//! 版本号只有一处真相：`Cargo.toml` 的 `version`。CI 会把 tag 和它核一遍
-//! （见 `.github/workflows/release.yml`），所以这里不再手工同步。
+//! 从 Cargo.toml 生成版本信息，和 Windows 图标一起编入资源段。
 
 use std::fs;
 use std::path::PathBuf;
 
 fn main() {
+    // nsh 的开发和测试宿主只依赖本库，不能向它们发送 bin 的链接参数。
+    if !cfg!(feature = "standalone") {
+        return;
+    }
+    println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
 

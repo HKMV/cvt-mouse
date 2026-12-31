@@ -16,7 +16,6 @@ import { Button, Collapsible, NumberInput, Slider, Switch, Tooltip } from "nsh/b
 import { Area, Grid, Line, Plot, PlotAxis } from "nsh/base/plot";
 import type { ResizeEdge } from "nsh/desktop";
 import { windowState } from "nsh/desktop";
-import appIcon from "./logo.svg";
 import * as api from "./lib/api";
 import { Caption, Card, Metric, Note, Row, Value } from "./components/ui";
 import { bindWindow, installTray, interceptClose, acceptRelaunch } from "./lib/desktop";
@@ -64,6 +63,7 @@ const SWITCH_THUMB = "size-4 rounded-full bg-background checked:translate-x-4";
 
 const boot = api.boot();
 const meta = boot.meta;
+const appIcon = `data:image/svg+xml,${encodeURIComponent(meta.iconSvg)}`;
 const config = signal<api.Config>(boot.config);
 const snap = signal<api.Snapshot | null>(null);
 const message = signal<{ ok: boolean; text: string } | null>(null);

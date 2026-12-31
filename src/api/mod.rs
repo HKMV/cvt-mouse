@@ -93,6 +93,7 @@ impl Backend {
             "config": config,
             "meta": {
                 "version": VERSION,
+                "iconSvg": include_str!("../../ui/logo.svg"),
                 "elevated": win32::is_elevated(),
                 "hint": hint(),
                 "configPath": store::config_path().to_string_lossy(),
