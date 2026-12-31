@@ -4,4 +4,5 @@
 //! 换平台要重写的就是这两个文件。
 
 pub mod clock;
+pub mod update;
 pub mod win32;

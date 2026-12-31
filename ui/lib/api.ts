@@ -72,8 +72,24 @@ export interface Stats {
   injectFailed: number;
 }
 
+/** 更新由 Rust 后台线程执行，界面只能检查或确认当前提示的版本。 */
+export type UpdateState =
+  | { phase: "disabled" | "checking" | "current" | "installing" }
+  | { phase: "available"; version: string }
+  | { phase: "downloading"; version: string; received: number; total: number | null }
+  | { phase: "failed"; version: string | null; error: string };
+
+export function checkUpdate(): void {
+  Backend.checkUpdate();
+}
+
+export function downloadUpdate(): void {
+  Backend.downloadUpdate();
+}
+
 /** 这一刻的状态。 */
 export interface Snapshot {
+  update: UpdateState;
   enabled: boolean;
   mode: Mode;
   /** 钩子有没有装上。 */

@@ -19,6 +19,9 @@ mod core;
 mod infra;
 mod runtime;
 mod sys;
+mod update;
+
+pub use update::prepare_update;
 
 use nsh_core::prelude::*;
 

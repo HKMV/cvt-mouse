@@ -56,6 +56,12 @@
 - **按应用倍率**、**跳过名单**：某些程序（游戏、远程桌面）完全不接管。
 - **热键**：默认 `Ctrl+Alt+S` 一键开关；被占用时依次退到 `Ctrl + Alt + Shift + S`、`Ctrl+Alt+F12`。
 
+## 检查更新
+
+打开 Windows 单文件版时，程序会在后台检查本项目的 GitHub 正式版。发现新版本后，窗口上方会显示版本号。点「下载更新」后自动下载、校验、替换当前 exe 并重启，保留配置和程序文件名。点「稍后」可关闭本次提示，在设置页底部点「查看更新」可重新打开。没有新版时，可在页底手动检查。
+
+下载失败可以重试。更新需要程序目录可写。如果权限不足，可以将 exe 移到个人目录再更新。开发和测试宿主不检查更新。
+
 ## 再点一次图标，不会再开一个
 
 `nsh.json` 里 `"singleInstance": true`：第二次启动直接退出（连窗口都不建），把这次启动
@@ -122,7 +128,7 @@ nsh build        # 只出 bundle（.nsh/out），不打包
 
 - `bundle.nshc` 和 `nsh.json` 编入 exe。启动时直接在内存中加载界面，不再解包到 `%LOCALAPPDATA%\CvtMouse\runtime`。旧版留下的缓存不影响使用。
 - `build.rs` 将 `Cargo.toml` 的版本和 Windows 图标写入 `app.rc` 对应的资源。界面标题栏的 SVG 由 `Backend.boot()` 提供。
-- `Cargo.toml` 中的 `[profile.release]` 直接控制产物大小。宿主只开 `js`、`plot` 和 `svg`，不需要网络请求和编辑器。旧版打包体积的对照数据见 [docs/build-size.md](docs/build-size.md)。
+- `Cargo.toml` 中的 `[profile.release]` 直接控制产物大小。宿主只开 `js`、`plot` 和 `svg`，更新请求由 Rust 后台线程处理。旧版打包体积的对照数据见 [docs/build-size.md](docs/build-size.md)。
 
 ### 目录结构
 
@@ -137,6 +143,7 @@ build.rs                把 app.rc 的占位符换成 Cargo.toml 的 version，�
 src/                    Rust 后端
 ├─ main.rs              Windows 单文件入口（standalone 特性）
 ├─ lib.rs               只有注册（nsh 要求 `#[native_module]` 在 crate 根）
+├─ update.rs            更新状态、安装和重启交接
 ├─ api/                 nsh 边界：Backend 的每个方法，JSON 文本进出
 ├─ runtime/             编排：把 core 的判断接到 Windows 输入链路上
 │  ├─ mod.rs            全局引擎、线程生命周期、把系统信息填成 Env 交给 Policy
@@ -150,12 +157,15 @@ src/                    Rust 后端
 │  └─ config.rs         配置结构、默认值、校验
 ├─ sys/                 系统调用：只有这里能 use windows_sys
 │  ├─ win32.rs          权限、提权重启、光标下窗口、系统行数
+│  ├─ update.rs         读取 exe 版本、改名和等待旧进程退出
 │  └─ clock.rs          时间戳（SYSTEMTIME）与单调毫秒
 └─ infra/               落地：只有这里写文件
    ├─ log.rs            内存环形缓冲 + 500ms 落盘（钩子回调里禁止 IO）
+   ├─ release.rs        GitHub 正式版检查、SHA-256 校验和 ZIP 解压
    └─ store.rs          config.json 的路径与读写
 ui/                     TSX 界面
 ├─ Settings.tsx         整页设置（顶栏兼任标题栏和拖动区，四边四角拖边也在里面）
+├─ Update.tsx           更新通知和下载进度
 ├─ format.ts            倍率/速度的文字
 ├─ logo.svg             图标矢量原图（由后端内嵌，`assets/icon.png` 由它导出）
 ├─ components/ui.tsx    卡片、一行设置、读数（只有布局，没有控件）

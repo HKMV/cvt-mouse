@@ -7,4 +7,5 @@
 //! * [`store`] —— `config.json` 的路径与读写。
 
 pub mod log;
+pub mod release;
 pub mod store;

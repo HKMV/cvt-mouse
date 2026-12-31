@@ -18,6 +18,7 @@ struct Manifest {
 }
 
 fn main() -> ExitCode {
+    cvtmouse::prepare_update();
     let manifest: Manifest =
         serde_json::from_str(include_str!("../nsh.json")).expect("invalid embedded nsh.json");
     let window = MainWindowOptions::from_json(&manifest.window).expect("invalid window options");

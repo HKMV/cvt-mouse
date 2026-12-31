@@ -17,6 +17,7 @@ import { Area, Grid, Line, Plot, PlotAxis } from "nsh/base/plot";
 import type { ResizeEdge } from "nsh/desktop";
 import { windowState } from "nsh/desktop";
 import * as api from "./lib/api";
+import { UpdateNotice, UpdateStatus, syncUpdate } from "./Update";
 import { Caption, Card, Metric, Note, Row, Value } from "./components/ui";
 import { bindWindow, installTray, interceptClose, acceptRelaunch } from "./lib/desktop";
 import { gainText, speedText } from "./format";
@@ -81,7 +82,9 @@ const curve = signal({
 // 250ms 一拍：够快看出「当前速度/倍率」在变，又不至于每秒重建几十次界面。
 setInterval(() => {
   try {
-    snap.set(api.snapshot());
+    const next = api.snapshot();
+    snap.set(next);
+    syncUpdate(next.update);
   } catch {
     // 读快照失败不该让界面崩，下一拍再试。
   }
@@ -755,7 +758,8 @@ function Footer(): JSX.Element {
     <View class="flex-col gap-2 pb-2">
       <Caption>当前版本实现的是滚轮；指针（光标移动）的无级变速在计划里。</Caption>
       <Caption>关窗会收进托盘，变速继续生效；真退出请用托盘菜单。</Caption>
-      <Caption>{`版本 ${meta.version} · 配置 ${meta.configPath}`}</Caption>
+      <UpdateStatus version={meta.version} />
+      <Caption>{`配置 ${meta.configPath}`}</Caption>
     </View>
   );
 }
@@ -769,6 +773,7 @@ export function Settings(): JSX.Element {
   return (
     <View class="relative flex-1 flex-col bg-background">
       <Header />
+      <UpdateNotice />
       <StatsStrip />
       {message() ? (
         <View class="bg-card px-4 py-2">

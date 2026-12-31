@@ -89,6 +89,7 @@ impl Backend {
             }
         }
         runtime::install(config.clone());
+        crate::update::check(true);
         json!({
             "config": config,
             "meta": {
@@ -109,6 +110,7 @@ impl Backend {
         let config = runtime::config();
         let stats = runtime::stats();
         json!({
+            "update": crate::update::snapshot(),
             "enabled": config.enabled,
             "mode": config.mode,
             "installed": runtime::installed(),
@@ -128,6 +130,16 @@ impl Backend {
             "logs": log::recent(),
         })
         .to_string()
+    }
+
+    /// 手动重新检查正式版本。
+    pub fn check_update() {
+        crate::update::check(false);
+    }
+
+    /// 用户确认下载后，自动校验、替换并重启。
+    pub fn download_update() {
+        crate::update::download();
     }
 
     /// 保存一份草稿配置（界面把整份 JSON 送回来）。
@@ -151,6 +163,7 @@ impl Backend {
     ///
     /// 不调用的话，那个线程会一直卡在 `GetMessageW` 里，进程关不干净。
     pub fn shutdown() -> String {
+        crate::update::cancel_on_exit();
         runtime::shutdown();
         log::info("钩子已卸载");
         ok()
